@@ -4,21 +4,29 @@ on:
   push:
     tags: ['v*']
 
-permissions:
-  contents: write
-  id-token: write
+# No job gets more than it needs. Only `publish` can request an OIDC token, and
+# it runs no project code: dependency install scripts, tests and the build all
+# run in `build`, which can't publish.
+permissions: {}
 
 jobs:
-  release:
+  build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      # Actions are pinned to a commit, because a tag can be moved. Update the
+      # commit and the version comment together (Dependabot does both).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      # No npm cache in this workflow: a poisoned cache entry would end up in
+      # the published package.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
-          cache: npm
-          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
 
       - name: Verify tag matches package.json version
         run: |
@@ -29,16 +37,63 @@ jobs:
             exit 1
           fi
 
-      - run: npm install -g npm@latest
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
 
-      - name: Publish to npm
-        run: npm publish --provenance --access public
+      - name: Pack
+        run: |
+          mkdir -p "$RUNNER_TEMP/package"
+          npm pack --pack-destination "$RUNNER_TEMP/package"
 
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package
+          path: ${{ runner.temp }}/package/*.tgz
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      # Required for both npm provenance signing AND OIDC-based Trusted
+      # Publishing auth. Omitting this breaks the publish step in ways that
+      # don't obviously point back here.
+      id-token: write
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+          registry-url: https://registry.npmjs.org
+
+      # Trusted Publishing / OIDC needs a recent npm CLI. Pinned, not @latest:
+      # whatever this installs can publish the package.
+      - run: npm install --global --ignore-scripts npm@12.2.3
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+          path: package
+
+      # Deliberately no NODE_AUTH_TOKEN env var here. Setting one, even a
+      # valid automation token, forces npm into token-auth mode instead of
+      # attempting OIDC, and npm now requires an OTP for token-based publishes
+      # (EOTP). Its absence is what makes OIDC/Trusted Publishing kick in, and
+      # OIDC only works if a Trusted Publisher is configured for this exact
+      # repo + workflow filename on npmjs.com.
+      - name: Publish to npm
+        run: npm publish ./package/*.tgz --ignore-scripts --provenance --access public
+
+  github-release:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
       - name: Create GitHub release
-        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

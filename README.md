@@ -561,10 +561,9 @@ For a prerelease or an explicit version, use `npm run release -- <arg>`
 [`npm version`](https://docs.npmjs.com/cli/v10/commands/npm-version) for the
 full list of accepted values.
 
-This requires an `NPM_TOKEN` repository secret (an npm
-[automation token](https://docs.npmjs.com/creating-and-viewing-access-tokens)
-with publish access) — set it under Settings → Secrets and variables →
-Actions.
+The workflow publishes with npm's
+[trusted publishing](https://docs.npmjs.com/trusted-publishers), so there is no
+npm token to set up.
 
 ## License
 

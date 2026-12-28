@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+
+### Changed
+
+- README: correct the npm publishing notes
 ## [0.11.4] - 2026-12-24
 
 ### Changed
